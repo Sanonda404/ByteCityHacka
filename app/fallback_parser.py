@@ -56,7 +56,8 @@ def _feature(s: str):
     w = _window(s)
     if w is None and re.search(r"\b(online|point of sale|point-of-sale|pos)\b", s) and "merchant" not in s:
         return "event.entry_mode"
-    outgoing = "outgoing" in s or ("transfer" in s and "cash-out" in s and "card" in s and "bill" in s)
+    has_pay_kind = bool(re.search(r"\b(transfers?|cash-outs?|card payments?|bill payments?)\b", s))
+    outgoing = "outgoing" in s or ("outgoing" in s and has_pay_kind)
     if "sim" in s and "swap" in s:
         return "f.mins_since_sim_swap"
     if w is None and "ago" not in s and "since" not in s and \
@@ -164,7 +165,7 @@ def _feature(s: str):
     if "percent" in s or "monthly" in s and "amount" in s:
         return "txn.amount_pct_of_monthly_avg"
     if "home" in s and '""' in s and "whether" not in s:
-        return "event.customer.home_geo"   # "the customer's home city is \"Khulna\"" (a quoted place)
+        return "event.customer.home_geo"
     if "home" in s:
         return "txn.geo_is_home"
     if "segment" in s:
@@ -239,8 +240,6 @@ def _value_list(s: str):
 def _leaf(s: str):
     raw = s.strip().strip(",.;: ")
     s = raw.lower()
-    neg = False
-    # event kind
     kinds = [("mfs cash-out", "MFS_CASHOUT"), ("card payment", "CARD_TXN"), ("bill payment", "BILL_PAY"),
              ("transfer", "TRANSFER")]
     if re.match(r"^(it'?s|it is|this is|the event is) (an? )?(mfs cash-out|card payment|bill payment|transfer)\b", s) \
@@ -256,12 +255,12 @@ def _leaf(s: str):
     if "is missing or null" in s:
         return {"fact": fact, "op": "is_missing", "value": None}
     if re.search(r"\b(is|equals|is equal to) null$", s):
-        # RL §1.7: "null is null". A literal eq null is never true (RL §1.4), which is the faithful translation.
         return {"fact": fact, "op": "eq", "value": None}
-    if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home") and not re.search(r"\b(true|false)\b", s) \
+    if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home") \
+            and not re.search(r"\b(true|false)\b", s) \
             and "the number" not in s and "the string" not in s:
-        val = not bool(re.search(r"\b(not|isn't|hasn't|never been confirmed)\b", s)) or fact == "counterparty.is_new"
-        return {"fact": fact, "op": "eq", "value": val}
+        negated = bool(re.search(r"\b(not|isn't|is not|hasn't|has not|never been confirmed|never paid)\b", s))
+        return {"fact": fact, "op": "eq", "value": not negated}
     m = re.search(r"contains any of these, ignoring case:?(.*)$", s)
     if m:
         return {"fact": fact, "op": "contains_any", "value": _value_list(raw[raw.lower().index("ignoring case") :])}
@@ -323,7 +322,7 @@ def _leaf(s: str):
         if "60" in s:
             return {"fact": fact, "op": "eq", "value": "60+"}
     if cands:
-        return {"fact": fact, "op": op, "value": cands[-1] if "more than" not in s else cands[-1]}
+        return {"fact": fact, "op": op, "value": cands[-1]}
     raise ParseError(f"no value in leaf: {raw}")
 
 
@@ -393,7 +392,6 @@ def _cond(s: str):
 def _condition_text(text: str) -> str:
     t = text.strip()
     low = t.lower()
-    # outcome first: "<Decline it ...> when/if <cond>. ..."
     m = re.match(r"^(approve|hold|decline) it\b.*?\b(when|if)\b(.*)$", t, re.I | re.S)
     if m and low.split()[0] in ("approve", "hold", "decline"):
         cond = m.group(3)
@@ -402,7 +400,6 @@ def _condition_text(text: str) -> str:
         if not m:
             raise ParseError("cannot locate condition")
         cond = m.group(2)
-    # drop trailing sentences / clauses about stopping / outcome
     cond = re.split(r"\.\s+(?=[A-Z])", cond)[0]
     cond = re.split(r",?\s*(?:and\s+)?(?:keep checking the rest|don.t check any further|do not check any further|once that matches)", cond, flags=re.I)[0]
     cond = cond.rstrip(" .,")
