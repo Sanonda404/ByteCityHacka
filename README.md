@@ -36,10 +36,12 @@ request ─► validate (400s) ─► session lookup ─► dedupe / stale check
 * **Rule compiler** (`app/compiler.py`). Each English rule text is translated by Claude into
   the exact rule language (`when` / `then` / `stop`). The prompt carries the keyword table and
   the desk's speaking conventions. Output is validated, cached by text, and compiled in
-  parallel. Compilation starts in the background as soon as a ruleset arrives, so the
-  `SESSION_START` / `RULES_UPDATE` ACK is instant and the first money event only waits for
-  whatever compile time is left. If a `RULES_UPDATE` fails to compile, the previous ruleset
-  stays in force.
+  parallel inside the `SESSION_START` / `RULES_UPDATE` request. A deterministic parser
+  (`app/fallback_parser.py`) is used when no API key is set, when the LLM fails, or when it has
+  not answered within 4.5 s. If any enabled rule still cannot be compiled, the event gets
+  `422 {"error":"COMPILATION_FAILED"}` and takes its seq's turn (a duplicate gets the same 422).
+  After a failed `SESSION_START` the night runs on the ruleset's default only. After a failed
+  `RULES_UPDATE` the previous ruleset stays in force. Disabled rules are never compiled.
 * **Rule evaluation** (`app/rules.py`). Strict JSON typing (booleans are not numbers),
   missing facts make every leaf false except `is_missing`, `contains_any` uses NFC plus
   lower-casing. Rules run in (priority, id) order and `stop` ends evaluation. The final
@@ -55,7 +57,13 @@ uvicorn app.main:app --port 8080 --workers 1
 python tests/replay_night0.py path/to/Night_Watch_Night_0.json   # uses the LLM
 python tests/replay_night0.py path/to/Night_Watch_Night_0.json --fake
 python tests/edge_cases.py
+python tests/test_suite.py        # API, compile failure, ledger, features, concurrency
+python tests/parser_cases.py; python tests/parser_cases2.py   # English -> rule parser
 ```
+
+`POST /decide` takes the event as a JSON body (`dict` body parameter, shown in `/docs`).
+A body that is not JSON or not an object gets `400 {"error":"MALFORMED_JSON"}`, never
+FastAPI's default 422. The body is parsed as JSON whatever content-type header is sent.
 
 Environment variables:
 

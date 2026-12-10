@@ -22,28 +22,20 @@ def canon(ev: dict) -> str:
 
 
 class Ruleset:
-    def __init__(self, raw: dict | None, prev: "Ruleset | None" = None):
-        self.raw = raw or {"default": {"decision": "APPROVE", "reason": "NONE"}, "rules": []}
-        self.prev = prev
-        self.task: asyncio.Task | None = None
-        self.compiled: dict | None = None
-        self.failed = False
-        if raw is not None:
-            self.task = asyncio.ensure_future(self._compile())
+    """A compiled, live ruleset. compiled maps enabled rule id -> compiled rule."""
 
-    async def _compile(self):
-        try:
-            self.compiled = await compiler.compile_ruleset(self.raw)
-        except Exception as e:  # noqa: BLE001
-            log.error("ruleset compile failed: %r", e)
-            self.failed = True
+    def __init__(self, raw: dict, compiled: dict):
+        self.raw = raw
+        self.compiled = compiled
 
-    async def ready(self) -> "Ruleset":
-        if self.task is not None:
-            await self.task
-        if self.failed and self.prev is not None:
-            return await self.prev.ready()
-        return self
+    @classmethod
+    def default_only(cls, raw: dict | None) -> "Ruleset":
+        d = (raw or {}).get("default") or {"decision": "APPROVE", "reason": "NONE"}
+        return cls({"default": d, "rules": []}, {})
+
+    @classmethod
+    async def build(cls, raw: dict) -> "Ruleset":
+        return cls(raw, await compiler.compile_ruleset(raw))
 
 
 class Session:
@@ -67,7 +59,7 @@ class Session:
         self.lock = asyncio.Lock()
         self.timer: asyncio.TimerHandle | None = None
         self.timer_for: int | None = None
-        self.ruleset = Ruleset(cfg.get("rules"))
+        self.ruleset = Ruleset.default_only(cfg.get("rules"))
         self.last_touch = time.time()
         self.ended = False
 
@@ -155,10 +147,15 @@ class Session:
         hev = dict(ev)
         hev["_t"] = t
         try:
-            if typ == "SESSION_START":
-                return 200, dict(ACK)
-            if typ == "RULES_UPDATE":
-                self.ruleset = Ruleset(ev["rules"], prev=self.ruleset)
+            if typ in ("SESSION_START", "RULES_UPDATE"):
+                raw = ev["config"]["rules"] if typ == "SESSION_START" else ev["rules"]
+                try:
+                    self.ruleset = await Ruleset.build(raw)
+                except Exception as e:  # noqa: BLE001
+                    # §1.8: the event still takes its turn. A failed SESSION_START leaves the
+                    # night with its default only; a failed RULES_UPDATE keeps the previous one.
+                    log.error("[%s] seq %s: ruleset compile failed: %r", self.sid, ev["seq"], e)
+                    return 422, {"error": "COMPILATION_FAILED"}
                 return 200, dict(ACK)
             if typ == "SESSION_END":
                 self.ended = True
@@ -211,8 +208,8 @@ class Session:
             return self._resp("DECLINE", ["INSUFFICIENT_FUNDS"], [], [], acct, {},
                               f"Declined: available balance {self.balance[acct]} is lower than {amt}.")
 
-        rs = await self.ruleset.ready()
-        compiled = rs.compiled or {}
+        rs = self.ruleset
+        compiled = rs.compiled
         rules = ordered_rules(rs.raw)
         cache: dict = {}
 
@@ -225,7 +222,7 @@ class Session:
         names: list = []
         for r in rules:
             cr = compiled.get(r["id"])
-            if cr:
+            if cr is not None:
                 facts_in(cr["when"], names)
         facts = {}
         for n in names:
@@ -237,7 +234,7 @@ class Session:
         matched, mrules = [], []
         for r in rules:
             cr = compiled.get(r["id"])
-            if not cr:
+            if cr is None:
                 continue
             if eval_cond(cr["when"], get_fact):
                 matched.append(r["id"])
