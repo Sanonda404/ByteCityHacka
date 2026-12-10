@@ -243,6 +243,20 @@ def feature_tests():
         check(f"value {k}", compute_feature(k, cur, base, hist), v)
     hist2 = hist + [H("TRANSFER", 30, amount=1, **acct, memo="last one", counterparty={"account_id": "X-1", "first_seen": None}, device_id="D1")]
     check("last_memo", compute_feature("f.last_memo", cur, base, hist2), "last one")
+    hist3 = hist2 + [H("MFS_CASHOUT", 20, amount=5, **acct, agent_id="AG2", memo="cash memo"),
+                     H("PASSWORD_RESET", 610, customer={"id": "C-1"}, method="CALL_CENTER"),
+                     H("PASSWORD_RESET", 400, customer={"id": "C-2"}, method="SMS_OTP"),
+                     H("DEVICE_CHANGE", 179, customer={"id": "C-1"}, old_device_id="D1", new_device_id="D9")]
+    check("last_out_memo (cash-out is latest)", compute_feature("f.last_out_memo", cur, base, hist3), "cash memo")
+    check("last_memo ignores cash-out", compute_feature("f.last_memo", cur, base, hist3), "last one")
+    check("last_reset_method same customer", compute_feature("f.last_reset_method", cur, base, hist3), "CALL_CENTER")
+    check("mins_since_reset floors", compute_feature("f.mins_since_reset", cur, base, hist3), 10)
+    check("mins_since_device_change floors", compute_feature("f.mins_since_device_change", cur, base, hist3), 2)
+    check("new_device", compute_feature("f.new_device", cur, base, hist3), "D9")
+    check("mins_since_out uses latest", compute_feature("f.mins_since_out", cur, base, hist3), 0)
+    check("cash_max_45m", compute_feature("f.cash_max_45m", cur_cash, base, hist3), 2000)
+    check("agents_90m distinct incl current", compute_feature("f.agents_90m", cur_cash, base, hist3), 3)
+    check("cash_count_60m by customer", compute_feature("f.cash_count_60m", cur_cash, base, hist3), 2)
     check("card feature missing on transfer", compute_feature("f.card_30m", cur, base, hist), MISSING)
     # builtins
     class Ctx: history = hist + [H("BENEFICIARY_ADD", 125, customer={"id": "C-1"}, beneficiary={"account_id": "X-1"})]; confirmed_fraud = set()

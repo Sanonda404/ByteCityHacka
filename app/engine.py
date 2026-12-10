@@ -131,8 +131,12 @@ class Session:
             try:
                 st, body = await self.process(ev)
             except Exception as e:  # noqa: BLE001
-                log.exception("process failed seq %s: %r", seq, e)
-                st, body = 200, dict(ACK)
+                # Never invent a success for a money event; the night still moves on.
+                log.exception("[%s] process failed seq %s: %r", self.sid, seq, e)
+                if ev.get("type") in OUT_TYPES or ev.get("type") in IN_TYPES:
+                    st, body = 500, {"error": "INTERNAL_ERROR"}
+                else:
+                    st, body = 200, dict(ACK)
             self.processed[seq] = (st, body, c)
             del self.pending[seq]
             self.next_seq = seq + 1
@@ -245,8 +249,8 @@ class Session:
         if mrules:
             decision = max((m["decision"] for m in mrules), key=lambda d: SEVERITY[d])
             reasons = []
-            for m in mrules:
-                if m["reason"] != "NONE" and m["reason"] not in reasons:
+            for m in mrules:   # organizer clarification: only rules whose decision is the winning one
+                if m["decision"] == decision and m["reason"] != "NONE" and m["reason"] not in reasons:
                     reasons.append(m["reason"])
             reasons = reasons or ["NONE"]
         else:

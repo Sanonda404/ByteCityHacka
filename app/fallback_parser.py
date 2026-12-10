@@ -59,6 +59,11 @@ def _feature(s: str):
     outgoing = "outgoing" in s or ("transfer" in s and "cash-out" in s and "card" in s and "bill" in s)
     if "sim" in s and "swap" in s:
         return "f.mins_since_sim_swap"
+    if w is None and "ago" not in s and "since" not in s and \
+            ("whether the login" in s or "login worked" in s or "login succeeded" in s or "login was successful" in s):
+        return "event.success"
+    if "first-seen" in s or "first seen" in s:
+        return "event.counterparty.first_seen"
     if "percent" in s or ("monthly" in s and "average" in s and "amount" in s):
         return "txn.amount_pct_of_monthly_avg"
     if "different" in s and "agent" in s:
@@ -68,13 +73,17 @@ def _feature(s: str):
             return "f.last_reset_method"
         return "f.mins_since_reset"
     if "device change" in s or "changed device" in s or "moved the account" in s or "new device" in s:
-        if "new device" in s and ("which" in s or "id" in s or "the device it" in s) and "minutes" not in s:
+        if "new device" in s and ("which" in s or "id" in s or "the device it" in s or "from" in s) and "minutes" not in s:
             return "f.new_device"
         return "f.mins_since_device_change"
     if "beneficiary" in s or "added this payee" in s or "saved" in s and "payee" in s:
         return "counterparty.mins_since_beneficiary_add"
     if "confirmed" in s and ("fraud" in s or "fraudster" in s):
         return "counterparty.confirmed_fraud"
+    if ("never" in s or "new" in s) and "payee" in s and ("sum" in s or "total" in s) and w is not None:
+        return "f.out_new_sum_90m" if w == 90 else "unknown.newsum"
+    if "10000" in s and "device" in s and w is not None:
+        return "f.dev_big_60m" if w == 60 else "unknown.devbig"
     if "never paid" in s or "new payee" in s or "payee is new" in s or "first time" in s and "payee" in s:
         return "counterparty.is_new"
     if "first paid" in s and "days" in s:
@@ -106,19 +115,19 @@ def _feature(s: str):
         if w == 60:
             return "f.senders_to_cp_60m" if inc else "f.payers_60m"
         return "unknown.senders"
-    if "card" in s and not outgoing:
+    if "card" in s and not outgoing and w is not None:
         if "largest" in s or "biggest" in s or "highest" in s:
             return {120: "f.card_max_120m", 30: "f.card_max_30m"}.get(w, "unknown.cardmax")
         if "100" in s and ("at most" in s or "or less" in s or "small" in s):
             return "f.small_card_10m" if w == 10 else "unknown.smallcard"
         return {30: "f.card_30m", 5: "f.card_cnt_5m", 10: "f.card_count_10m", 15: "f.card_txn_15m"}.get(w, "unknown.card")
-    if "cash-out" in s and not outgoing:
+    if "cash-out" in s and not outgoing and w is not None:
         if "largest" in s or "biggest" in s:
             return "f.cash_max_45m" if w == 45 else "unknown.cashmax"
         if "customer" in s and w == 60:
             return "f.cash_count_60m"
         return {10: "f.cashouts_10m", 60: "f.cash_count_60m"}.get(w, "unknown.cash")
-    if "bill" in s and not outgoing:
+    if "bill" in s and not outgoing and w is not None:
         return "f.bills_20m" if w == 20 else "unknown.bills"
     if "memo" in s and ("previous" in s or "last" in s or "latest" in s or "earlier" in s):
         if "cash-out" in s:
@@ -144,7 +153,7 @@ def _feature(s: str):
         return "f.tr_max_60m" if w == 60 else "unknown.trmax"
     if ("never" in s or "new" in s) and "payee" in s and ("sum" in s or "total" in s):
         return "f.out_new_sum_90m" if w == 90 else "unknown.newsum"
-    if "transfers or logins" in s or ("logins" in s and "sum" in s):
+    if "transfers or logins" in s or ("logins" in s and ("sum" in s or "total" in s)):
         return "f.cust_amt_60m" if w == 60 else "unknown.custamt"
     if "10000" in s and "device" in s:
         return "f.dev_big_60m" if w == 60 else "unknown.devbig"
@@ -154,6 +163,8 @@ def _feature(s: str):
         return "txn.hour"
     if "percent" in s or "monthly" in s and "amount" in s:
         return "txn.amount_pct_of_monthly_avg"
+    if "home" in s and '""' in s and "whether" not in s:
+        return "event.customer.home_geo"   # "the customer's home city is \"Khulna\"" (a quoted place)
     if "home" in s:
         return "txn.geo_is_home"
     if "segment" in s:
@@ -182,6 +193,16 @@ def _feature(s: str):
         return "event.source_country"
     if "agent" in s:
         return "event.agent_id"
+    if "usual city" in s or "usual district" in s or "usual place" in s:
+        return "event.customer.home_geo"
+    if "card" in s and ("used" in s or " id" in s):
+        return "event.card_id"
+    if "device" in s and ("used" in s or " id" in s):
+        return "event.device_id"
+    if "payee" in s and "account" in s and "bank" not in s:
+        return "event.counterparty.account_id"
+    if "customer" in s and (" id" in s or "identifier" in s):
+        return "event.customer.id"
     if "payee" in s and "bank" in s:
         return "event.counterparty.bank"
     if "payee" in s and "name" in s:
@@ -227,22 +248,27 @@ def _leaf(s: str):
         for p, k in kinds:
             if p in s:
                 return {"fact": "event.type", "op": "eq", "value": k}
-    fact = _feature(s)
+    fact = _feature(re.sub(r'"[^"]*"', '""', s))
     if fact == "f.small_card_10m":
         s = re.sub(r"(of |at most |no more than )?\b100\b( taka)?( or less)?", " ", s)
     elif fact == "f.dev_big_60m":
         s = re.sub(r"(of |at least )?\b10000\b( taka)?( or more)?", " ", s)
     if "is missing or null" in s:
         return {"fact": fact, "op": "is_missing", "value": None}
-    if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home") and not re.search(r"\b(true|false)\b", s):
+    if re.search(r"\b(is|equals|is equal to) null$", s):
+        # RL §1.7: "null is null". A literal eq null is never true (RL §1.4), which is the faithful translation.
+        return {"fact": fact, "op": "eq", "value": None}
+    if fact in ("counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home") and not re.search(r"\b(true|false)\b", s) \
+            and "the number" not in s and "the string" not in s:
         val = not bool(re.search(r"\b(not|isn't|hasn't|never been confirmed)\b", s)) or fact == "counterparty.is_new"
         return {"fact": fact, "op": "eq", "value": val}
     m = re.search(r"contains any of these, ignoring case:?(.*)$", s)
     if m:
         return {"fact": fact, "op": "contains_any", "value": _value_list(raw[raw.lower().index("ignoring case") :])}
-    if "is none of" in s or "is one of" in s:
-        op = "not_in" if "is none of" in s else "in"
-        tail = raw[s.index("of", s.index("is none of" if op == "not_in" else "is one of")):]
+    lm = re.search(r"(?<!any )(?<![\w-])(none|one) of\b", s)
+    if lm:
+        op = "not_in" if lm.group(1) == "none" else "in"
+        tail = raw[lm.start() + len(lm.group(1)) + 1:]
         if "empty list" in s:
             return {"fact": fact, "op": op, "value": []}
         vals = _value_list(tail)
@@ -255,8 +281,9 @@ def _leaf(s: str):
                     hits.append((min(pos), e))
             vals = [e for _, e in sorted(hits)]
         return {"fact": fact, "op": op, "value": vals}
-    if re.search(r"\b(true|false)\b", s):
-        v = "true" in re.findall(r"\b(true|false)\b", s)[-1]
+    s_nq = re.sub(r'"[^"]*"', '""', s)
+    if re.search(r"\b(true|false)\b", s_nq) and "the string" not in s:
+        v = "true" in re.findall(r"\b(true|false)\b", s_nq)[-1]
         op = "neq" if ("not equal" in s or "something other than" in s) else "eq"
         return {"fact": fact, "op": op, "value": v}
     q = re.findall(r"\"([^\"]*)\"", raw)
@@ -316,6 +343,9 @@ def _split_top(s: str, seps):
         if depth == 0 and not inq:
             hit = next((sep for sep in seps if low.startswith(sep, i)), None)
             if hit and hit.strip().endswith("or") and re.match(r"(less|more|fewer|null|greater)\b", low[i + len(hit):]):
+                hit = None
+            if hit and hit.strip() in ("or", "and") and re.search(r"\b(transfers?|logins?|cash-outs?)$", low[:i]) \
+                    and re.match(r"(an? )?(transfers?|logins?|mfs cash-outs?|card payments?|bill payments?)\b", low[i + len(hit):]):
                 hit = None
             if hit:
                 parts.append(cur)
@@ -381,8 +411,27 @@ def _condition_text(text: str) -> str:
     return cond
 
 
+def _scope_prefix(text: str):
+    """B10: "For elderly customers aged 60 or more, if <cond>, ..." -> scope leaves + the rest."""
+    m = re.match(r"^\s*for ([^,]+?),\s*(?=(?:if|when)\b)", text, re.I)
+    if not m:
+        return [], text
+    def _sing(p):
+        p = re.sub(r"\bcustomers\b", "customer", p)
+        p = re.sub(r"\bstudents\b", "student", p)
+        p = re.sub(r"\bfamilies\b", "family", p)
+        return "the customer is " + p
+    leaves = [_leaf(_sing(p)) for p in re.split(r"\s+(?=aged\b)", m.group(1).strip()) if p.strip()]
+    if any(l["fact"].startswith("unknown.") for l in leaves):
+        raise ParseError("unrecognised scope: " + m.group(1))
+    return leaves, text[m.end():]
+
+
 def parse_rule(text: str) -> dict:
     decision, reason, freeze, stop = _outcome(text)
+    scope, text = _scope_prefix(text)
     cond = _cond(_condition_text(text))
+    if scope:
+        cond = {"all": scope + (cond["all"] if set(cond) == {"all"} else [cond])}
     return {"when": cond, "decision": decision, "reason": reason,
             "freeze": freeze and decision == "DECLINE", "stop": stop}

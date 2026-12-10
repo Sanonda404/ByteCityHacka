@@ -220,8 +220,8 @@ def _fallback(text: str) -> dict:
     return _validate(parse_rule(text))
 
 
-SOFT_BUDGET = float(os.environ.get("NW_COMPILE_SOFT", "4.5"))   # then use the parser if it worked
-HARD_BUDGET = float(os.environ.get("NW_COMPILE_HARD", "6.5"))   # then give up on the rule
+SOFT_BUDGET = float(os.environ.get("NW_COMPILE_SOFT", "3.0"))   # then use the parser if it worked
+HARD_BUDGET = float(os.environ.get("NW_COMPILE_HARD", "5.0"))   # then give up on the rule
 _llm_tasks: dict[str, asyncio.Task] = {}
 
 
