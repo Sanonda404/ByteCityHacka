@@ -9,3 +9,8 @@ python tests/test_suite.py | tail -1
 python tests/parser_cases.py
 python tests/parser_cases2.py
 python tests/ordering_http.py | tail -1
+# Independent hidden suites (spec-derived expectations)
+python -I tests/hidden/test_hidden.py | tail -1
+python -I tests/hidden/test_parser_hidden.py | tail -1
+python -I tests/hidden/test_parser_sweep2.py | tail -1
+python -I tests/hidden/test_llm_paths.py | tail -1

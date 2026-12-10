@@ -249,8 +249,8 @@ class Session:
         if mrules:
             decision = max((m["decision"] for m in mrules), key=lambda d: SEVERITY[d])
             reasons = []
-            for m in mrules:
-                if m["reason"] != "NONE" and m["reason"] not in reasons:
+            for m in mrules:   # organizer clarification: only rules whose decision is the winning one
+                if m["decision"] == decision and m["reason"] != "NONE" and m["reason"] not in reasons:
                     reasons.append(m["reason"])
             reasons = reasons or ["NONE"]
         else:

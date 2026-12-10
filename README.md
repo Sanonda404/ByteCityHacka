@@ -46,7 +46,8 @@ request ─► validate (400s) ─► session lookup ─► dedupe / stale check
   missing facts make every leaf false except `is_missing`, `contains_any` uses NFC plus
   lower-casing. Rules run in (priority, id) order and `stop` ends evaluation. The final
   decision is the most severe matched outcome (DECLINE > HOLD > APPROVE), and reason codes
-  are the matched rules' reasons in order.
+  are the reasons of the matched rules whose decision equals that winning decision, in
+  evaluation order (organizer clarification, 10 Dec). Duplicates are compared ignoring `received_at`.
 
 ## Run locally
 
@@ -68,6 +69,16 @@ python tests/test_suite.py      # API/validation, compile failure, ledger, featu
 python tests/ordering_http.py   # out-of-order / gap / stale over a real uvicorn server
 python tests/edge_cases.py
 python tests/parser_cases.py; python tests/parser_cases2.py   # English -> rule parser
+```
+
+Independent hidden suites (expectations derived from the official PDFs, never from the app):
+
+```bash
+python -I tests/hidden/test_hidden.py          # 171 runtime checks: facts, features, engine, ledger, validation, ordering, isolation, concurrency
+python -I tests/hidden/test_parser_hidden.py   # 21 English -> rule compile cases (B1-B10)
+python -I tests/hidden/test_parser_sweep2.py   # 20 further unseen phrasings
+python -I tests/hidden/test_llm_paths.py       # LLM path with a mocked LLM: slow / failing / invalid output / no key
+python -I tests/hidden/night0_http.py http://127.0.0.1:8080   # Night 0 against a running server
 ```
 
 `POST /decide` takes the event as a JSON body (a `dict` body parameter, shown in `/docs`;
