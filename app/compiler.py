@@ -231,12 +231,12 @@ def _start_llm(text: str) -> asyncio.Task:
         t = asyncio.ensure_future(_llm_compile(text))
         _llm_tasks[text] = t
 
-        def _done(task, text=text):
+        def _done(task, key=text):
             if not task.cancelled() and task.exception() is None:
-                _cache[text] = task.result()
-                log.info("LLM compiled: %s -> %s", text[:70], json.dumps(task.result(), ensure_ascii=False))
-            else:
-                _llm_tasks.pop(text, None)
+                _cache[key] = task.result()
+                log.info("LLM compiled: %s -> %s", key[:70], json.dumps(task.result(), ensure_ascii=False))
+            _llm_tasks.pop(key, None)
+
         t.add_done_callback(_done)
     return t
 
