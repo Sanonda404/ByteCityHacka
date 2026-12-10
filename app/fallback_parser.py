@@ -59,8 +59,12 @@ def _feature(s: str):
     outgoing = "outgoing" in s or ("transfer" in s and "cash-out" in s and "card" in s and "bill" in s)
     if "sim" in s and "swap" in s:
         return "f.mins_since_sim_swap"
+    if "percent" in s or ("monthly" in s and "average" in s and "amount" in s):
+        return "txn.amount_pct_of_monthly_avg"
+    if "different" in s and "agent" in s:
+        return "f.agents_90m" if w == 90 else "unknown.agents"
     if "password" in s and "reset" in s:
-        if "method" in s or "how" in s:
+        if "method" in s or "how" in s or ('"' in s and "minute" not in s):
             return "f.last_reset_method"
         return "f.mins_since_reset"
     if "device change" in s or "changed device" in s or "moved the account" in s or "new device" in s:
@@ -341,10 +345,10 @@ def _cond(s: str):
             parts = _split_top(body, [", " + sep[0].strip() + " ", sep[0]])
             if len(parts) >= 2:
                 return {key: [_cond(p) for p in parts]}
-    m = re.match(r"^(all|any one|any) of these( things)?:?\s*(.*)$", low)
+    m = re.match(r"^(?:(?:if|when) )?(all|any one|any) of (?:these|the following)[^:]*:\s*(.*)$", low, re.S)
     if m:
         key = "all" if m.group(1) == "all" else "any"
-        body = s[len(s) - len(m.group(3)):]
+        body = s[len(s) - len(m.group(2)):]
         parts = _split_top(body, [";", ", and ", ", or ", ", "])
         return {key: [_cond(p) for p in parts]}
     parts = _split_top(s, [", and on top of both of those ", ", and on top of that ", "; ", ", and ", " and "])

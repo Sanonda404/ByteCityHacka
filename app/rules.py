@@ -90,5 +90,5 @@ def facts_in(cond, out: list):
 
 
 def ordered_rules(ruleset: dict):
-    rules = [r for r in ruleset.get("rules", []) if r.get("enabled")]
+    rules = [r for r in ruleset.get("rules", []) if r.get("enabled") is True]
     return sorted(rules, key=lambda r: (r.get("priority", 0), r.get("id", "")))

@@ -220,8 +220,8 @@ def _fallback(text: str) -> dict:
     return _validate(parse_rule(text))
 
 
-SOFT_BUDGET = float(os.environ.get("NW_COMPILE_SOFT", "4.5"))   # then use the parser if it worked
-HARD_BUDGET = float(os.environ.get("NW_COMPILE_HARD", "6.5"))   # then give up on the rule
+SOFT_BUDGET = float(os.environ.get("NW_COMPILE_SOFT", "3.0"))   # then use the parser if it worked
+HARD_BUDGET = float(os.environ.get("NW_COMPILE_HARD", "5.0"))   # then give up on the rule
 _llm_tasks: dict[str, asyncio.Task] = {}
 
 
@@ -270,17 +270,21 @@ async def compile_text(text: str, started: float) -> dict:
 
 
 async def compile_ruleset(ruleset: dict) -> dict:
-    """Return {rule_id: compiled or None} for enabled rules."""
+    """Return {rule_id: compiled} for every enabled rule.
+
+    Raises CompileError if any enabled rule cannot be compiled: the caller
+    answers 422 COMPILATION_FAILED and keeps the previous ruleset (§1.8).
+    Disabled rules are never compiled.
+    """
     started = asyncio.get_running_loop().time()
-    rules = [r for r in ruleset.get("rules", []) if r.get("enabled")]
+    rules = [r for r in ruleset.get("rules", []) if r.get("enabled") is True]
     results = await asyncio.gather(*(compile_text(r.get("text", ""), started) for r in rules),
                                    return_exceptions=True)
     out = {}
     for r, res in zip(rules, results):
         if isinstance(res, BaseException):
             log.error("rule %s failed to compile: %r", r.get("id"), res)
-            out[r["id"]] = None  # treated as never matching
-        else:
-            out[r["id"]] = res
-            log.info("rule %s -> %s", r.get("id"), json.dumps(res, ensure_ascii=False))
+            raise CompileError(f"rule {r.get('id')} failed: {res!r}")
+        out[r["id"]] = res
+        log.info("rule %s -> %s", r.get("id"), json.dumps(res, ensure_ascii=False))
     return out

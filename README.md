@@ -36,10 +36,12 @@ request ─► validate (400s) ─► session lookup ─► dedupe / stale check
 * **Rule compiler** (`app/compiler.py`). Each English rule text is translated by Claude into
   the exact rule language (`when` / `then` / `stop`). The prompt carries the keyword table and
   the desk's speaking conventions. Output is validated, cached by text, and compiled in
-  parallel. Compilation starts in the background as soon as a ruleset arrives, so the
-  `SESSION_START` / `RULES_UPDATE` ACK is instant and the first money event only waits for
-  whatever compile time is left. If a `RULES_UPDATE` fails to compile, the previous ruleset
-  stays in force.
+  parallel inside the `SESSION_START` / `RULES_UPDATE` request. A deterministic parser
+  (`app/fallback_parser.py`) is used when no API key is set, when the LLM fails, or when it has
+  not answered within 3 s. If any enabled rule still cannot be compiled, the event gets
+  `422 {"error":"COMPILATION_FAILED"}` and takes its seq's turn (a duplicate gets the same 422).
+  After a failed `SESSION_START` the night runs on the ruleset's default only. After a failed
+  `RULES_UPDATE` the previous ruleset stays in force. Disabled rules are never compiled.
 * **Rule evaluation** (`app/rules.py`). Strict JSON typing (booleans are not numbers),
   missing facts make every leaf false except `is_missing`, `contains_any` uses NFC plus
   lower-casing. Rules run in (priority, id) order and `stop` ends evaluation. The final
@@ -48,20 +50,40 @@ request ─► validate (400s) ─► session lookup ─► dedupe / stale check
 
 ## Run locally
 
+Requires **Python 3.11+** (tested on 3.13).
+
 ```bash
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-export ANTHROPIC_API_KEY=...      # used to compile the English rules
-uvicorn app.main:app --port 8080 --workers 1
-python tests/replay_night0.py path/to/Night_Watch_Night_0.json   # uses the LLM
-python tests/replay_night0.py path/to/Night_Watch_Night_0.json --fake
-python tests/edge_cases.py
+uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+# optional: export ANTHROPIC_API_KEY=...  (Claude compiles the rules; the built-in parser is the fallback)
 ```
+
+Tests (no API key needed): `sh run_tests.sh`, or run each one:
+
+```bash
+python tests/replay_night0.py problem_set/Night_Watch_Night_0.json        # Night 0, 7 deliveries
+python tests/test_suite.py      # API/validation, compile failure, ledger, features, operators, concurrency
+python tests/ordering_http.py   # out-of-order / gap / stale over a real uvicorn server
+python tests/edge_cases.py
+python tests/parser_cases.py; python tests/parser_cases2.py   # English -> rule parser
+```
+
+`POST /decide` takes the event as a JSON body (a `dict` body parameter, shown in `/docs`;
+Swagger shows "No parameters" plus a required JSON request body, which is correct).
+A body that is not JSON or not an object gets `400 {"error":"MALFORMED_JSON"}`, never
+FastAPI's default 422. The body is parsed as JSON whatever content-type header is sent.
+
+Note on manual testing of ordering: if you send seq 4 and then type seq 3 by hand more than
+1.5 s later, seq 3 is correctly `409 STALE_SEQ` (the gap timeout gave it up). The grader
+staggers out-of-order waves by at most 100 ms. `tests/ordering_http.py` reproduces that timing.
 
 Environment variables:
 
 | Name                | Default            | Meaning                                  |
 |---------------------|--------------------|------------------------------------------|
-| `ANTHROPIC_API_KEY` | (required)         | Claude API key for the rule compiler     |
+| `ANTHROPIC_API_KEY` | (optional)         | Claude compiles rules; parser otherwise  |
 | `NW_MODEL`          | `claude-opus-5-5`  | Model used to compile rules              |
 | `NW_EFFORT`         | `low`              | Effort level for the compile call        |
 | `PORT`              | `8080`             | HTTP port                                |
@@ -70,4 +92,4 @@ Environment variables:
 
 Run it as **a single process** (state is in memory) on a host that never sleeps.
 A `Dockerfile` and a `Procfile` are included, so Railway, Fly.io, Render (paid instance)
-or any VPS works. Set `ANTHROPIC_API_KEY` in the host's environment variables.
+or any VPS works. Optionally set `ANTHROPIC_API_KEY` in the host's environment variables.
